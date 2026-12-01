@@ -161,7 +161,11 @@
     if (path.endsWith("/next_action")) {
       const t = demo.timers[0]; if (!t) return {};
       const [h, m] = t.timer_detail.off_time.split(":").map(Number);
-      const d = new Date(); d.setHours(h, m, 0, 0); return { ts: Math.floor(d / 1000), switch_1: false };
+      const d = new Date(); d.setHours(h, m, 0, 0);
+      if (t.timer_detail.on_time === "00:00" && d < Date.now()) {
+        const mid = new Date(); mid.setHours(24, 0, 0, 0); return { ts: Math.floor(mid / 1000), switch_1: true };
+      }
+      return { ts: Math.floor(d / 1000), switch_1: false };
     }
     if (path.endsWith("/timers") && method === "POST") {
       const t = { id: demo.next++, ...body.timer }; demo.timers = [t]; return t;
@@ -247,8 +251,7 @@
     if (state.offAt && hhmm(end) === hhmm(state.offAt)) { editing = false; renderDial(); return; }
     busy = true; setBusy(true); $("status-small").textContent = "מעדכן…";
     try {
-      await setOffTimer(end, false);
-      state.offAt = end; $("main-msg").textContent = "";
+      state.offAt = await setOffTimer(end, false); $("main-msg").textContent = "";
       setTimeout(refresh, 2500);
     } catch (e) { handleError(e, "main-msg"); }
     finally {
@@ -310,6 +313,8 @@
       if (state.on) {
         const na = await api("GET", `/devices/${id}/next_action`);
         if (na && na.ts && na.switch_1 === false) state.offAt = new Date(na.ts * 1000);
+        // a timer that crosses midnight reports its 00:00 "on" first; use the off time we saved
+        else if (S.timerId && S.offAt > Date.now()) state.offAt = new Date(S.offAt);
       } else if (S.timerId) {
         // a fired "once" timer can briefly linger with a next-day on-time; remove it so it can't switch on again
         await deleteOurTimer(id);
@@ -347,7 +352,7 @@
   async function deleteOurTimer(id) {
     if (!S.timerId) return;
     try { await api("DELETE", `/devices/${id}/timers/${S.timerId}`); } catch (e) { if (e instanceof AuthError) throw e; }
-    S.timerId = null; save();
+    S.timerId = null; S.offAt = null; save();
   }
 
   // Make the boiler switch off at `end`. The new timer is created before any old one is removed,
@@ -356,14 +361,18 @@
   async function setOffTimer(end, turnOn) {
     const id = await ensureDevice();
     const now = new Date();
-    if (end.toDateString() !== now.toDateString()) throw new Error("הטיימר לא יכול לעבור את חצות. בחר זמן קצר יותר.");
     if (end - now < 30000) throw new Error("הזמן קצר מדי");
+    // an on 00:00 → off 00:00 timer would be empty; end a minute earlier instead
+    if (end.toDateString() !== now.toDateString() && hhmm(end) === "00:00") end = new Date(end - 60000);
+    // Timers can't span midnight. When the off time is tomorrow, a "once" timer with on 00:00 is
+    // scheduled for tomorrow: at 00:00 it switches on (already on) and then off at the chosen time.
+    const crosses = end.toDateString() !== now.toDateString();
     const oldOff = state.on && state.offAt ? hhmm(state.offAt) : null;
     const prevId = S.timerId;
     const t = await api("POST", `/devices/${id}/timers`, { timer: {
       is_enabled: true, timer_kind: "recurring",
-      timer_detail: { days: ["once"], from_date: 0, to_date: 0, on_time: hhmm(now), off_time: hhmm(end) } } });
-    S.timerId = t && t.id; save();
+      timer_detail: { days: ["once"], from_date: 0, to_date: 0, on_time: crosses ? "00:00" : hhmm(now), off_time: hhmm(end) } } });
+    S.timerId = t && t.id; S.offAt = +end; save();
     try {
       for (const x of (await api("GET", `/devices/${id}/timers`)) || []) {
         const d = x.timer_detail || {};
@@ -375,6 +384,7 @@
       try { await api("POST", `/devices/${id}/toggle_switches`, { switch_1: true }); }
       catch (e) { await deleteOurTimer(id); throw e; }
     }
+    return end;
   }
 
   async function start() {
@@ -382,9 +392,9 @@
     const end = roundToMinute(new Date(Date.now() + minutes * 60000));
     busy = true; setBusy(true);
     try {
-      await setOffTimer(end, true);
+      const offAt = await setOffTimer(end, true);
       editing = false;
-      state.on = true; state.offAt = end; paint();
+      state.on = true; state.offAt = offAt; paint();
       setTimeout(refresh, 2500);
     } catch (e) { handleError(e, "main-msg"); }
     finally { busy = false; setBusy(false); }
