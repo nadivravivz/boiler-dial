@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="דוד">
+<meta name="theme-color" content="#121212">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>דוד</title>
+<style>
+  :root {
+    --bg: #121212; --card: #1d1d1d; --text: #f2f2f2; --muted: #9a9a9a; --track: #2c2c2c;
+    --hot: #ff7a2f; --hot-2: #ffb36b; --ok: #3ccf91; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center;
+    padding: calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 20px);
+    user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+  .screen { width: 100%; max-width: 420px; display: none; flex-direction: column; align-items: center; gap: 18px; flex: 1; }
+  .screen.on { display: flex; }
+  header { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0; }
+  .pill { font-size: 13px; padding: 5px 12px; border-radius: 999px; background: var(--card); color: var(--muted); }
+  .pill.hot { background: rgba(255,122,47,.16); color: var(--hot-2); }
+  .status { min-height: 52px; text-align: center; }
+  .status .big { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
+  .status .small { font-size: 14px; color: var(--muted); margin-top: 2px; }
+  .dial-wrap { position: relative; width: min(82vw, 320px); aspect-ratio: 1; touch-action: none; }
+  .dial-wrap svg { width: 100%; height: 100%; display: block; }
+  .dial-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+  .dial-center .min { font-size: 64px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+  .dial-center .unit { font-size: 15px; color: var(--muted); margin-top: 6px; }
+  .dial-center .until { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .presets { display: flex; gap: 10px; }
+  .presets button { background: var(--card); color: var(--text); border: 0; border-radius: 12px; padding: 10px 14px; font-size: 15px; }
+  .actions { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+  .btn { width: 100%; border: 0; border-radius: 16px; padding: 17px; font-size: 18px; font-weight: 600; color: #fff; background: var(--hot); }
+  .btn.secondary { background: var(--card); color: var(--text); }
+  .btn.stop { background: #3a1f1f; color: var(--err); }
+  .btn:disabled { opacity: .5; }
+  .msg { min-height: 20px; font-size: 14px; color: var(--err); text-align: center; }
+  .field { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+  .field label { font-size: 14px; color: var(--muted); }
+  .field input, .field textarea { width: 100%; background: var(--card); color: var(--text); border: 1px solid #333; border-radius: 12px;
+    padding: 14px; font-size: 18px; direction: ltr; text-align: left; font-family: inherit; }
+  .field textarea { font-size: 13px; min-height: 90px; }
+  .note { font-size: 13px; color: var(--muted); text-align: center; line-height: 1.6; }
+  .linkish { background: none; border: 0; color: var(--muted); font-size: 13px; text-decoration: underline; padding: 6px; }
+</style>
+</head>
+<body>
+
+<!-- main dial screen -->
+<section class="screen" id="s-main">
+  <header>
+    <h1>דוד חכם</h1>
+    <span class="pill" id="state-pill">…</span>
+  </header>
+  <div class="status">
+    <div class="big" id="status-big">&nbsp;</div>
+    <div class="small" id="status-small">&nbsp;</div>
+  </div>
+  <div class="dial-wrap" id="dial">
+    <svg viewBox="0 0 300 300" aria-label="בחירת משך זמן">
+      <g id="ticks"></g>
+      <circle cx="150" cy="150" r="118" fill="none" stroke="var(--track)" stroke-width="22"/>
+      <path id="arc" fill="none" stroke="var(--hot)" stroke-width="22" stroke-linecap="round" d=""/>
+      <circle id="knob" r="17" fill="#fff" cx="150" cy="32"/>
+    </svg>
+    <div class="dial-center">
+      <div class="min" id="dial-min">30</div>
+      <div class="unit">דקות</div>
+      <div class="until" id="dial-until"></div>
+    </div>
+  </div>
+  <div class="presets">
+    <button data-min="15">15</button><button data-min="20">20</button><button data-min="30">30</button>
+    <button data-min="45">45</button><button data-min="60">60</button>
+  </div>
+  <div class="msg" id="main-msg"></div>
+  <div class="actions">
+    <button class="btn" id="btn-start">הדלק ל-30 דק׳</button>
+    <button class="btn stop" id="btn-stop" hidden>כבה עכשיו</button>
+  </div>
+  <button class="linkish" id="btn-logout">התנתקות</button>
+</section>
+
+<!-- SMS login -->
+<section class="screen" id="s-login">
+  <header><h1>התחברות</h1></header>
+  <p class="note">אותו מספר טלפון שמחובר ל-SmartGrade. יישלח קוד ב-SMS.</p>
+  <div class="field" id="f-phone">
+    <label for="phone">מספר טלפון</label>
+    <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="05XXXXXXXX">
+  </div>
+  <div class="field" id="f-code" hidden>
+    <label for="code">קוד מה-SMS</label>
+    <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="1234">
+  </div>
+  <div class="msg" id="login-msg"></div>
+  <div class="actions">
+    <button class="btn" id="btn-login">שלח קוד</button>
+  </div>
+</section>
+
+<!-- one-time setup -->
+<section class="screen" id="s-setup">
+  <header><h1>הגדרה ראשונית</h1></header>
+  <p class="note">הדבק כאן את קוד ההגדרה שקיבלת (פעם אחת בלבד). הוא נשמר רק במכשיר הזה.</p>
+  <div class="field">
+    <label for="setup">קוד הגדרה</label>
+    <textarea id="setup" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  </div>
+  <div class="msg" id="setup-msg"></div>
+  <div class="actions"><button class="btn" id="btn-setup">שמור</button></div>
+</section>
+
+<script>
+(() => {
+  "use strict";
+  const API = "https://api.iotechv.com/api/v1";
+  const KEY = "boiler-dial-v1";
+  const MAX_MIN = 120;
+  const DEMO = new URLSearchParams(location.search).has("demo");
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- storage ----------
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  let S = load();
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+
+  const jwtClaims = (t) => {
+    try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); } catch { return {}; }
+  };
+  const jwtValid = () => S.jwt && (jwtClaims(S.jwt).exp || 0) * 1000 > Date.now() + 60_000;
+
+  // ---------- API ----------
+  class AuthError extends Error {}
+  async function api(method, path, body, { auth = true } = {}) {
+    if (DEMO) return demoApi(method, path, body);
+    const headers = { "Content-Type": "application/json", "X-APP-TOKEN": S.app };
+    if (auth) headers.Authorization = "Bearer " + S.jwt;
+    const res = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    if (res.status === 401 || res.status === 403) throw new AuthError("auth");
+    if (!res.ok) throw new Error(`${method} ${path} → ${res.status}`);
+    const txt = await res.text();
+    return txt ? JSON.parse(txt) : null;
+  }
+
+  // demo backend (no network) so the UI can be tried safely
+  const demo = { on: false, timers: [], next: 1 };
+  async function demoApi(method, path, body) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (path.endsWith("/sites?shared=true")) return { sites: [{ devices: [{ id: "DEMO", name: "דוד חכם", is_online: true, switch_1: demo.on }] }] };
+    if (path.endsWith("/toggle_switches")) { demo.on = body.switch_1; return {}; }
+    if (path.endsWith("/next_action")) {
+      const t = demo.timers[0]; if (!t) return {};
+      const [h, m] = t.timer_detail.off_time.split(":").map(Number);
+      const d = new Date(); d.setHours(h, m, 0, 0); return { ts: Math.floor(d / 1000), switch_1: false };
+    }
+    if (path.endsWith("/timers") && method === "POST") {
+      const t = { id: demo.next++, ...body.timer }; demo.timers = [t]; return t;
+    }
+    if (path.endsWith("/timers")) return demo.timers;
+    if (method === "DELETE") { demo.timers = demo.timers.filter((t) => !path.endsWith("/" + t.id)); return {}; }
+    return {};
+  }
+
+  // ---------- helpers ----------
+  const pad = (n) => String(n).padStart(2, "0");
+  const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const roundToMinute = (d) => new Date(Math.round(d.getTime() / 60000) * 60000);
+  const userId = () => (DEMO ? 1 : jwtClaims(S.jwt).usr);
+
+  function show(id) {
+    document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("on", s.id === id));
+  }
+
+  // ---------- dial ----------
+  let minutes = Math.min(MAX_MIN, Math.max(1, S.lastMinutes || 30));
+  const CX = 150, CY = 150, R = 118;
+  const polar = (deg) => {
+    const a = (deg - 90) * Math.PI / 180;
+    return [CX + R * Math.cos(a), CY + R * Math.sin(a)];
+  };
+  (function drawTicks() {
+    const g = $("ticks"); let html = "";
+    for (let m = 0; m < MAX_MIN; m += 5) {
+      const a = (m / MAX_MIN) * 360 - 90, rad = a * Math.PI / 180, major = m % 30 === 0;
+      const r1 = 140, r2 = major ? 128 : 133;
+      html += `<line x1="${CX + r1 * Math.cos(rad)}" y1="${CY + r1 * Math.sin(rad)}" x2="${CX + r2 * Math.cos(rad)}" y2="${CY + r2 * Math.sin(rad)}" stroke="${major ? "#777" : "#444"}" stroke-width="${major ? 3 : 2}" stroke-linecap="round"/>`;
+    }
+    g.innerHTML = html;
+  })();
+
+  function renderDial() {
+    const deg = (minutes / MAX_MIN) * 360;
+    const [x, y] = polar(Math.min(deg, 359.99));
+    const [sx, sy] = polar(0);
+    const large = deg > 180 ? 1 : 0;
+    $("arc").setAttribute("d", `M ${sx} ${sy} A ${R} ${R} 0 ${large} 1 ${x} ${y}`);
+    $("knob").setAttribute("cx", x); $("knob").setAttribute("cy", y);
+    $("dial-min").textContent = minutes;
+    $("dial-until").textContent = "עד " + hhmm(roundToMinute(new Date(Date.now() + minutes * 60000)));
+    $("btn-start").textContent = (state.on ? "קבע מחדש ל-" : "הדלק ל-") + minutes + " דק׳";
+  }
+
+  const dial = $("dial");
+  let dragging = false;
+  function angleFromEvent(e) {
+    const r = dial.getBoundingClientRect();
+    const x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+    let deg = Math.atan2(y, x) * 180 / Math.PI + 90;
+    return (deg + 360) % 360;
+  }
+  function setFromAngle(deg) {
+    let m = Math.round((deg / 360) * MAX_MIN);
+    // don't wrap around through the top: stick at the ends
+    if (minutes > MAX_MIN * 0.75 && m < MAX_MIN * 0.25) m = MAX_MIN;
+    else if (minutes < MAX_MIN * 0.25 && m > MAX_MIN * 0.75) m = 1;
+    m = Math.max(1, Math.min(MAX_MIN, m));
+    if (m !== minutes) { minutes = m; renderDial(); }
+  }
+  dial.addEventListener("pointerdown", (e) => { dragging = true; dial.setPointerCapture(e.pointerId); setFromAngle(angleFromEvent(e)); });
+  dial.addEventListener("pointermove", (e) => { if (dragging) setFromAngle(angleFromEvent(e)); });
+  const endDrag = () => { if (dragging) { dragging = false; S.lastMinutes = minutes; save(); } };
+  dial.addEventListener("pointerup", endDrag);
+  dial.addEventListener("pointercancel", endDrag);
+  document.querySelectorAll(".presets button").forEach((b) =>
+    b.addEventListener("click", () => { minutes = +b.dataset.min; S.lastMinutes = minutes; save(); renderDial(); }));
+
+  // ---------- device state ----------
+  const state = { on: false, online: true, offAt: null };
+  let busy = false;
+
+  async function ensureDevice() {
+    if (S.deviceId && !DEMO) return S.deviceId;
+    const r = await api("GET", `/users/${userId()}/sites?shared=true`);
+    const dev = r.sites.flatMap((s) => s.devices || [])[0];
+    if (!dev) throw new Error("לא נמצא מכשיר בחשבון");
+    if (!DEMO) { S.deviceId = dev.id; save(); }
+    return dev.id;
+  }
+
+  async function refresh() {
+    try {
+      const id = await ensureDevice();
+      const r = await api("GET", `/users/${userId()}/sites?shared=true`);
+      const dev = r.sites.flatMap((s) => s.devices || []).find((d) => d.id === id) || {};
+      state.on = !!dev.switch_1; state.online = dev.is_online !== false;
+      state.offAt = null;
+      if (state.on) {
+        const na = await api("GET", `/devices/${id}/next_action`);
+        if (na && na.ts && na.switch_1 === false) state.offAt = new Date(na.ts * 1000);
+      } else if (S.timerId) {
+        // a fired "once" timer can briefly linger with a next-day on-time; remove it so it can't switch on again
+        await deleteOurTimer(id);
+      }
+      $("main-msg").textContent = "";
+    } catch (e) { return handleError(e, "main-msg"); }
+    paint();
+  }
+
+  function paint() {
+    const pill = $("state-pill");
+    pill.textContent = !state.online ? "לא מחובר" : state.on ? "דולק" : "כבוי";
+    pill.classList.toggle("hot", state.on);
+    $("btn-stop").hidden = !state.on;
+    tick();
+    renderDial();
+  }
+
+  function tick() {
+    if (state.on && state.offAt) {
+      const left = Math.max(0, state.offAt - Date.now());
+      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+      $("status-big").textContent = `${m}:${pad(s)}`;
+      $("status-small").textContent = "ייכבה ב-" + hhmm(state.offAt);
+    } else if (state.on) {
+      $("status-big").textContent = "דולק";
+      $("status-small").textContent = "בלי טיימר כיבוי";
+    } else {
+      $("status-big").textContent = "כבוי";
+      $("status-small").textContent = "סובב את הגלגל ולחץ הדלק";
+    }
+  }
+  setInterval(() => { tick(); if (!dragging) $("dial-until").textContent = "עד " + hhmm(roundToMinute(new Date(Date.now() + minutes * 60000))); }, 1000);
+
+  async function deleteOurTimer(id) {
+    if (!S.timerId) return;
+    try { await api("DELETE", `/devices/${id}/timers/${S.timerId}`); } catch (e) { if (e instanceof AuthError) throw e; }
+    S.timerId = null; save();
+  }
+
+  async function start() {
+    if (busy) return;
+    const now = new Date();
+    const end = roundToMinute(new Date(now.getTime() + minutes * 60000));
+    if (end.toDateString() !== now.toDateString() || hhmm(end) === hhmm(now)) {
+      $("main-msg").textContent = "הטיימר לא יכול לעבור את חצות. בחר זמן קצר יותר.";
+      return;
+    }
+    busy = true; setBusy(true);
+    try {
+      const id = await ensureDevice();
+      await deleteOurTimer(id);
+      // timer first: if it fails we never turn the boiler on without an off time
+      const t = await api("POST", `/devices/${id}/timers`, { timer: {
+        is_enabled: true, timer_kind: "recurring",
+        timer_detail: { days: ["once"], from_date: 0, to_date: 0, on_time: hhmm(now), off_time: hhmm(end) } } });
+      S.timerId = t && t.id; save();
+      try {
+        await api("POST", `/devices/${id}/toggle_switches`, { switch_1: true });
+      } catch (e) { await deleteOurTimer(id); throw e; }
+      state.on = true; state.offAt = end; paint();
+      setTimeout(refresh, 2500);
+    } catch (e) { handleError(e, "main-msg"); }
+    finally { busy = false; setBusy(false); }
+  }
+
+  async function stop() {
+    if (busy) return;
+    busy = true; setBusy(true);
+    try {
+      const id = await ensureDevice();
+      await api("POST", `/devices/${id}/toggle_switches`, { switch_1: false });
+      await deleteOurTimer(id);
+      state.on = false; state.offAt = null; paint();
+      setTimeout(refresh, 2500);
+    } catch (e) { handleError(e, "main-msg"); }
+    finally { busy = false; setBusy(false); }
+  }
+
+  function setBusy(b) { $("btn-start").disabled = b; $("btn-stop").disabled = b; }
+
+  function handleError(e, msgId) {
+    if (e instanceof AuthError) { S.jwt = null; save(); route(); return; }
+    $(msgId).textContent = e.message && /[֐-׿]/.test(e.message) ? e.message : "שגיאה בתקשורת. נסה שוב.";
+    console.error(e);
+  }
+
+  $("btn-start").addEventListener("click", start);
+  $("btn-stop").addEventListener("click", stop);
+  $("btn-logout").addEventListener("click", () => { S.jwt = null; S.deviceId = null; save(); route(); });
+
+  // ---------- login (SMS) ----------
+  let codeSent = false;
+  $("btn-login").addEventListener("click", async () => {
+    const msg = $("login-msg"); msg.textContent = "";
+    $("btn-login").disabled = true;
+    try {
+      if (!codeSent) {
+        const phone = $("phone").value.replace(/\D/g, "");
+        if (phone.length < 9) { msg.textContent = "הזן מספר טלפון"; return; }
+        await api("POST", "/customers", { customer: { mobile: phone } }, { auth: false });
+        codeSent = true;
+        $("f-phone").hidden = true; $("f-code").hidden = false; $("btn-login").textContent = "התחבר";
+        $("code").focus();
+      } else {
+        const code = $("code").value.trim();
+        if (!code) { msg.textContent = "הזן את הקוד"; return; }
+        const r = await api("POST", "/users/login/code", { user: { code } }, { auth: false });
+        if (!r || !r.jwt) { msg.textContent = "קוד שגוי"; return; }
+        S.jwt = r.jwt; S.deviceId = null; save();
+        codeSent = false; $("f-phone").hidden = false; $("f-code").hidden = true; $("btn-login").textContent = "שלח קוד";
+        route();
+      }
+    } catch (e) { msg.textContent = "לא הצליח. בדוק את המספר או הקוד ונסה שוב."; console.error(e); }
+    finally { $("btn-login").disabled = false; }
+  });
+
+  // ---------- one-time setup ----------
+  function applySetup(raw) {
+    const o = JSON.parse(atob(raw.trim().replace(/-/g, "+").replace(/_/g, "/")));
+    if (!o.app) throw new Error("bad");
+    S.app = o.app; if (o.jwt) S.jwt = o.jwt; S.deviceId = null; save();
+  }
+  $("btn-setup").addEventListener("click", () => {
+    try { applySetup($("setup").value); $("setup").value = ""; route(); }
+    catch { $("setup-msg").textContent = "קוד ההגדרה לא תקין"; }
+  });
+  if (location.hash.startsWith("#setup=")) {
+    try { applySetup(location.hash.slice(7)); } catch {}
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  // ---------- routing ----------
+  function route() {
+    if (DEMO) { show("s-main"); refresh(); return; }
+    if (!S.app) return show("s-setup");
+    if (!jwtValid()) return show("s-login");
+    show("s-main"); refresh();
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && $("s-main").classList.contains("on")) refresh(); });
+  setInterval(() => { if (!document.hidden && $("s-main").classList.contains("on") && !busy) refresh(); }, 20000);
+
+  renderDial();
+  route();
+})();
+</script>
+</body>
+</html>
