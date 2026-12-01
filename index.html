@@ -75,7 +75,7 @@
     </svg>
     <div class="dial-center">
       <div class="min" id="dial-min">30</div>
-      <div class="unit">דקות</div>
+      <div class="unit" id="dial-unit">דקות</div>
       <div class="until" id="dial-until"></div>
     </div>
   </div>
@@ -199,16 +199,46 @@
     g.innerHTML = html;
   })();
 
-  function renderDial() {
-    const deg = (minutes / MAX_MIN) * 360;
+  function drawArc(valMin) {
+    const deg = (Math.max(0, Math.min(valMin, MAX_MIN)) / MAX_MIN) * 360;
     const [x, y] = polar(Math.min(deg, 359.99));
     const [sx, sy] = polar(0);
-    const large = deg > 180 ? 1 : 0;
-    $("arc").setAttribute("d", `M ${sx} ${sy} A ${R} ${R} 0 ${large} 1 ${x} ${y}`);
+    $("arc").setAttribute("d", deg < 0.5 ? "" : `M ${sx} ${sy} A ${R} ${R} 0 ${deg > 180 ? 1 : 0} 1 ${x} ${y}`);
     $("knob").setAttribute("cx", x); $("knob").setAttribute("cy", y);
+  }
+
+  // live = boiler is on with a known off time and the user isn't adjusting the dial
+  const live = () => state.on && state.offAt && !editing;
+  const leftMin = () => Math.max(0, (state.offAt - Date.now()) / 60000);
+
+  function renderDial() {
+    if (live()) {
+      const left = leftMin();
+      drawArc(left);
+      $("dial-min").textContent = Math.ceil(left);
+      $("dial-unit").textContent = "דקות נותרו";
+      $("dial-until").textContent = "ייכבה ב-" + hhmm(state.offAt);
+      $("btn-start").hidden = true;
+      return;
+    }
+    drawArc(minutes);
     $("dial-min").textContent = minutes;
+    $("dial-unit").textContent = "דקות";
     $("dial-until").textContent = "עד " + hhmm(roundToMinute(new Date(Date.now() + minutes * 60000)));
-    $("btn-start").textContent = (state.on ? "קבע מחדש ל-" : "הדלק ל-") + minutes + " דק׳";
+    $("btn-start").hidden = false;
+    $("btn-start").textContent = (!state.on ? "הדלק ל-" : state.offAt ? "קבע מחדש ל-" : "כבה בעוד ") + minutes + " דק׳";
+  }
+
+  // while running, touching the dial switches to "adjust" mode; it falls back to the live countdown after a pause
+  let editing = false, editTimer = null;
+  function beginEdit() {
+    clearTimeout(editTimer);
+    if (live()) { minutes = Math.max(1, Math.min(MAX_MIN, Math.ceil(leftMin()))); }
+    editing = state.on;
+  }
+  function scheduleEditEnd() {
+    clearTimeout(editTimer);
+    if (editing) editTimer = setTimeout(() => { editing = false; renderDial(); }, 8000);
   }
 
   const dial = $("dial");
@@ -227,13 +257,18 @@
     m = Math.max(1, Math.min(MAX_MIN, m));
     if (m !== minutes) { minutes = m; renderDial(); }
   }
-  dial.addEventListener("pointerdown", (e) => { dragging = true; dial.setPointerCapture(e.pointerId); setFromAngle(angleFromEvent(e)); });
+  dial.addEventListener("pointerdown", (e) => {
+    dragging = true; dial.setPointerCapture(e.pointerId);
+    beginEdit(); setFromAngle(angleFromEvent(e)); renderDial();
+  });
   dial.addEventListener("pointermove", (e) => { if (dragging) setFromAngle(angleFromEvent(e)); });
-  const endDrag = () => { if (dragging) { dragging = false; S.lastMinutes = minutes; save(); } };
+  const endDrag = () => { if (dragging) { dragging = false; S.lastMinutes = minutes; save(); scheduleEditEnd(); } };
   dial.addEventListener("pointerup", endDrag);
   dial.addEventListener("pointercancel", endDrag);
   document.querySelectorAll(".presets button").forEach((b) =>
-    b.addEventListener("click", () => { minutes = +b.dataset.min; S.lastMinutes = minutes; save(); renderDial(); }));
+    b.addEventListener("click", () => {
+      beginEdit(); minutes = +b.dataset.min; S.lastMinutes = minutes; save(); renderDial(); scheduleEditEnd();
+    }));
 
   // ---------- device state ----------
   const state = { on: false, online: true, offAt: null };
@@ -281,7 +316,7 @@
       const left = Math.max(0, state.offAt - Date.now());
       const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
       $("status-big").textContent = `${m}:${pad(s)}`;
-      $("status-small").textContent = "ייכבה ב-" + hhmm(state.offAt);
+      $("status-small").textContent = editing ? "לחץ ״קבע מחדש״ כדי לשנות" : "סובב את הגלגל כדי לשנות";
     } else if (state.on) {
       $("status-big").textContent = "דולק";
       $("status-small").textContent = "בלי טיימר כיבוי";
@@ -290,7 +325,7 @@
       $("status-small").textContent = "סובב את הגלגל ולחץ הדלק";
     }
   }
-  setInterval(() => { tick(); if (!dragging) $("dial-until").textContent = "עד " + hhmm(roundToMinute(new Date(Date.now() + minutes * 60000))); }, 1000);
+  setInterval(() => { tick(); if (!dragging) renderDial(); }, 1000);
 
   async function deleteOurTimer(id) {
     if (!S.timerId) return;
@@ -318,6 +353,7 @@
       try {
         await api("POST", `/devices/${id}/toggle_switches`, { switch_1: true });
       } catch (e) { await deleteOurTimer(id); throw e; }
+      clearTimeout(editTimer); editing = false;
       state.on = true; state.offAt = end; paint();
       setTimeout(refresh, 2500);
     } catch (e) { handleError(e, "main-msg"); }
@@ -331,6 +367,7 @@
       const id = await ensureDevice();
       await api("POST", `/devices/${id}/toggle_switches`, { switch_1: false });
       await deleteOurTimer(id);
+      clearTimeout(editTimer); editing = false;
       state.on = false; state.offAt = null; paint();
       setTimeout(refresh, 2500);
     } catch (e) { handleError(e, "main-msg"); }
